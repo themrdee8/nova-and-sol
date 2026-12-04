@@ -67,9 +67,9 @@ export default function Home() {
           </div>
         ) : (
           <div className="h-32 bg-white flex justify-center p-8 mb-">
-            <p className="uppercase text-2xl font-serif mt-4 text-center">
+            {/* <p className="uppercase text-2xl font-serif mt-4 text-center">
               Welcome to the home of nova &amp; sol
-            </p>{" "}
+            </p>{" "} */}
           </div>
         )}
 
