@@ -17,11 +17,11 @@ export const sendReceiptEmail = async ({
       (item) =>
         `<li>${item.products.name} x ${item.quantity} - GH¢ ${
           item.products.price * item.quantity
-        }</li>`
+        }</li>`,
     )
     .join("");
 
-  await resend.emails.send({
+  const { error } = await resend.emails.send({
     from: "Nova & Sol <orders@mail.novaandsol.com>",
     to,
     subject: "Your Nova & Sol order is confirmed ✨",
@@ -48,9 +48,7 @@ export const sendReceiptEmail = async ({
           </li>
           <li><strong>Total:</strong> GH¢ ${order.total_amount}</li>
           <li><strong>Payment Method:</strong> Mobile Money</li>
-          <li><strong>Delivery:</strong> ${
-            order.delivery_location, order.delivery_address || "To be confirmed"
-          }</li>
+          <li><strong>Delivery:</strong> ${[order.delivery_location, order.delivery_address].filter(Boolean).join(", ") || "To be confirmed"}</li>
         </ul>
 
         <p>
@@ -72,6 +70,10 @@ export const sendReceiptEmail = async ({
       </div>
     `,
   });
+  if (error) {
+    console.error("Resend receipt email failed:", error);
+    throw new Error(error.message);
+  }
 };
 
 export const sendAdminEmail = async ({
@@ -87,7 +89,7 @@ export const sendAdminEmail = async ({
     .map((item) => `<li>${item.products.name} x ${item.quantity}</li>`)
     .join("");
 
-  await resend.emails.send({
+  const { error } = await resend.emails.send({
     from: "Nova & Sol <orders@mail.novaandsol.com>",
     to: process.env.ADMIN_EMAIL!,
     subject: "New Order Received",
@@ -105,4 +107,8 @@ export const sendAdminEmail = async ({
       <p><strong>Total:</strong> GH¢ ${order.total_amount}</p>
     `,
   });
+  if (error) {
+    console.error("Resend receipt email failed:", error);
+    throw new Error(error.message);
+  }
 };

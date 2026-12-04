@@ -1,9 +1,14 @@
-/* eslint-disable @typescript-eslint/no-unused-vars */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { NextResponse } from "next/server";
 import crypto from "crypto";
-import { supabaseClient } from "@/lib/supabaseClient";
+// import { supabaseClient } from "@/lib/supabaseClient";
+import { createClient } from "@supabase/supabase-js";
 import { sendReceiptEmail, sendAdminEmail } from "@/lib/email";
+
+const supabase = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL!,
+  process.env.SUPABASE_SERVICE_ROLE_KEY!,
+);
 
 export const POST = async (request: Request) => {
   const body = await request.text();
@@ -26,48 +31,44 @@ export const POST = async (request: Request) => {
   const event = JSON.parse(body);
 
   // Only successful charges necessary
-  if (event.event !== "charges.success") {
+  if (event.event !== "charge.success") {
     return NextResponse.json({ received: true });
   }
 
   const data = event.data;
 
-  const reference = data.reference;
-  const amount = data.amount / 100;
+  const reference: string = data.reference;
+  const paidAmount = data.amount / 100;
   const email = data.customer.email;
 
-  const metadata = data.metadata?.custom_fields || [];
+  // Idempotency: Paystack retries webhooks
+  const { data: existing } = await supabase
+    .from("orders")
+    .select("id")
+    .eq("reference", reference)
+    .maybeSingle();
+  if (existing) {
+    return NextResponse.json({ received: true, duplicate: true });
+  }
 
-  const userId = metadata.find(
-    (field: any) => field.variable_name === "user_id",
-  )?.value;
-  const firstName = metadata.find(
-    (field: any) => field.variable_name === "first_name",
-  )?.value;
-  const lastName = metadata.find(
-    (field: any) => field.variable_name === "last_name",
-  )?.value;
-  const contact = metadata.find(
-    (field: any) => field.variable_name === "contact",
-  )?.value;
-  const deliveryAddress = metadata.find(
-    (field: any) => field.variable_name === "delivery_address",
-  )?.value;
-  const deliveryLocation = metadata.find(
-    (field: any) => field.variable_name === "delivery_location",
-  )?.value;
+  const fields = data.metadata?.custom_fields || [];
+  const get = (name: string) =>
+    fields.find((field: any) => field.variable_name === name)?.value;
 
+  const userId = get("user_id");
   if (!userId) {
+    console.error("Webhook: missing user_id for", reference);
     return NextResponse.json({ error: "User not found" }, { status: 400 });
   }
 
   // Get cart items
-  const { data: cartItems, error: cartError } = await supabaseClient
+  const { data: cartItems, error: cartError } = await supabase
     .from("cart_items")
     .select("product_id, quantity, products(name, price)")
     .eq("user_id", userId);
 
   if (cartError || !cartItems || cartItems.length === 0) {
+    console.error("Webhook: cart problem", reference, cartError);
     return NextResponse.json({ error: "Cart Empty" }, { status: 400 });
   }
 
@@ -76,52 +77,58 @@ export const POST = async (request: Request) => {
     0,
   );
 
+  if (Math.abs(total - paidAmount) > 0.01) {
+    console.error("Webhook: amount mismatch", { reference, total, paidAmount });
+  }
+
   // create order
-  const { data: order, error: orderError } = await supabaseClient
+  const { data: order, error: orderError } = await supabase
     .from("orders")
     .insert({
       user_id: userId,
       reference,
       total_amount: total,
-      delivery_location: deliveryLocation,
-      delivery_address: deliveryAddress,
-      first_name: firstName,
-      contact: contact,
-      last_name: lastName,
+      delivery_location: get("delivery_location"),
+      delivery_address: get("delivery_address"),
+      first_name: get("first_name"),
+      last_name: get("last_name"),
+      contact: get("contact"),
     })
     .select()
     .single();
 
-    if (orderError) throw orderError;
+  if (orderError || !order) {
+    console.error("Webhook: order insert failed", orderError);
+    return NextResponse.json({ error: "Order failed" }, { status: 500 });
+  }
 
-    // create order items
-    const orderItems = cartItems.map((item: any) => ({
+  // create order items
+  const { error: itemsError } = await supabase.from("order_items").insert(
+    cartItems.map((item: any) => ({
       order_id: order.id,
       product_id: item.product_id,
       quantity: item.quantity,
       price: item.products.price,
-    }));
+    })),
+  );
+  if (itemsError) console.error("Webhook: order_items failed", itemsError);
 
-    await supabaseClient.from("order_items").insert(orderItems);
+  // await supabase.from("order_items").insert(orderItems);
 
-    // clear cart
-    await supabaseClient.from("cart_items").delete().eq("user_id", userId);
+  // clear cart
+  await supabase.from("cart_items").delete().eq("user_id", userId);
 
-    // send emails
-    await sendReceiptEmail({
-      to: email,
-      order,
-      items: cartItems,
-    });
+  // send emails
+  try {
+    await sendReceiptEmail({ to: email, order, items: cartItems });
+  } catch (e) {
+    console.error("Receipt email failed:", e);
+  }
+  try {
+    await sendAdminEmail({ order, items: cartItems, userEmail: email });
+  } catch (e) {
+    console.error("Admin email failed:", e);
+  }
 
-    await sendAdminEmail({
-      order,
-      items: cartItems,
-      userEmail: email,
-    });
-
-    return NextResponse.json({
-      success: true,
-      orderId: order.id,
-    });
+  return NextResponse.json({ success: true, orderId: order.id });
 };
