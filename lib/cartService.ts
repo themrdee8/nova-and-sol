@@ -1,6 +1,17 @@
 import { supabaseClient } from "./supabaseClient";
 
 export const addToCart = async (userId: string, productId: string) => {
+  // NEW: refuse to add sold-out products (products.quantity is your stock)
+  const { data: product } = await supabaseClient
+    .from("products")
+    .select("quantity")
+    .eq("id", productId)
+    .maybeSingle();
+
+  if (product && product.quantity <= 0) {
+    return { action: "soldout" };
+  }
+
   const { data: existing, error } = await supabaseClient
     .from("cart_items")
     .select("id, quantity")
@@ -8,20 +19,13 @@ export const addToCart = async (userId: string, productId: string) => {
     .eq("product_id", productId)
     .maybeSingle();
 
-  // console.log(existing);
   if (error) {
     console.error("Error checking cart: ", error);
   }
 
   if (existing) {
-    //increase quantity
-    // await supabaseClient
-    //   .from("cart_items")
-    //   .update({ quantity: existing.quantity + 1 }) // TODO: change logic to "already in cart"
-    //   .eq("id", existing.id);
-      return {action: "notification"}
+    return { action: "notification" };
   } else {
-    // insert new row
     const { error: insertError } = await supabaseClient
       .from("cart_items")
       .insert({
@@ -34,24 +38,27 @@ export const addToCart = async (userId: string, productId: string) => {
       console.error("Insert failed: ", insertError);
     }
 
-    return { action: "added"}
+    return { action: "added" };
   }
 };
 
 export const getCartItems = async (userId: string) => {
   const { data, error } = await supabaseClient
     .from("cart_items")
-    .select(`id, quantity, products!inner (id, name, price, image_url)`)
+    // CHANGED: also selects products.quantity, aliased as `stock`
+    .select(
+      `id, quantity, products!inner (id, name, price, image_url, stock:quantity)`,
+    )
     .eq("user_id", userId);
 
   if (error) throw error;
-  console.log(data);
+  // REMOVED: console.log(data) (it prints customer cart data in production)
   return data;
 };
 
 export const updateCartItemQuantity = async (
   cartItemId: string,
-  newQuantity: number
+  newQuantity: number,
 ) => {
   if (newQuantity < 1) return;
 

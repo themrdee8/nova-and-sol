@@ -6,6 +6,9 @@ import {
   fetchCharmbarSections,
 } from "@/lib/productService";
 
+// NEW: stops Next.js caching this response, so sold-out status stays current
+export const dynamic = "force-dynamic";
+
 export const GET = async (request: Request) => {
   try {
     const url = new URL(request.url);

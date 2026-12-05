@@ -100,6 +100,7 @@ const TheCharmBarPage = () => {
                         imageUrl={product.image_url}
                         slug={product.slug}
                         category="theCharmBar"
+                        quantity={product.quantity}
                       />
                     ))}
                   </div>

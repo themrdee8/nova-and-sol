@@ -40,7 +40,7 @@ const CategoryCard = () => {
           <Image
             src={category.imageUrl}
             alt={category.categoryName}
-            className="object-cover col-start-1 row-start-1 h-[350px]"
+            className="object-cover col-start-1 row-start-1 h-[450px]"
           />
           <p className="col-start-1 row-start-1 uppercase font-Eb text-[18px] bg-[#422727] p-1.5 rounded-lg text-[#E8d3a4] mt-[200px]">
             {category.categoryName}

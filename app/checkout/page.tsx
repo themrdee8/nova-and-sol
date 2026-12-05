@@ -10,6 +10,9 @@ import Button from "@/components/Button";
 import toast from "react-hot-toast";
 import { SpinnerCustom } from "@/components/ui/spinner";
 import { useRouter } from "next/navigation";
+// NEW: needed to send the login token to the server
+import { supabaseClient } from "@/lib/supabaseClient";
+// REMOVED: import { getDeliveryFee } from "@/lib/delivery";
 
 const CheckoutPage = () => {
   const { user } = useAuth();
@@ -23,6 +26,7 @@ const CheckoutPage = () => {
   const [loading, setLoading] = useState(false);
 
   const [cartItems, setCartItems] = useState<any[]>([]);
+  // `total` is for display only; the server calculates the real price
   const [total, setTotal] = useState(0);
 
   useEffect(() => {
@@ -55,80 +59,56 @@ const CheckoutPage = () => {
         throw new Error("Missing first name and contact info");
       if (!total || total <= 0) throw new Error("Cart total invalid");
 
-      const publicKey = process.env.NEXT_PUBLIC_PAYSTACK_PUBLIC_KEY;
-      if (!publicKey) throw new Error("Paystack public key missing");
+      // REMOVED: NEXT_PUBLIC_PAYSTACK_PUBLIC_KEY check. The server now starts
+      // the transaction, so the public key isn't needed in the browser.
 
       setLoading(true);
+
+      // NEW: get the login token so the server knows who is paying
+      const {
+        data: { session },
+      } = await supabaseClient.auth.getSession();
+      if (!session) throw new Error("Please log in again");
+
+      // NEW: server checks stock, calculates the price and initializes the payment
+      const res = await fetch("/api/paystack/initialize", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          deliveryLocation,
+          deliveryAddress,
+          firstName,
+          lastName,
+          contact,
+        }),
+      });
+
+      const init = await res.json();
+      if (!res.ok) throw new Error(init.error || "Could not start payment");
 
       const Paystack = (await import("@paystack/inline-js")).default;
       const paystack = new Paystack();
 
-      console.log({
-        email: user?.email,
-        total,
-        key: process.env.NEXT_PUBLIC_PAYSTACK_PUBLIC_KEY,
-      });
-
-      paystack.newTransaction({
-        key: publicKey,
-        email: user.email,
-        amount: total * 100,
-        currency: "GHS",
-
-        metadata: {
-          custom_fields: [
-            {
-              display_name: "User ID",
-              variable_name: "user_id",
-              value: user.id,
-            },
-            {
-              display_name: "Delivery Location",
-              variable_name: "delivery_location",
-              value: deliveryLocation,
-            },
-            {
-              display_name: "Delivery Address",
-              variable_name: "delivery_address",
-              value: deliveryAddress,
-            },
-            {
-              display_name: "First Name",
-              variable_name: "first_name",
-              value: firstName,
-            },
-            {
-              display_name: "Last Name",
-              variable_name: "last_name",
-              value: lastName,
-            },
-            {
-              display_name: "Contact",
-              variable_name: "contact",
-              value: contact,
-            },
-          ],
-        },
-
-        // onSuccess: async (transaction) => {
-        //   console.log("Payment success:", transaction);
-        //   await confirmOrder(transaction.reference);
-        // },
-
-        onSuccess: (transaction) => {
+      // CHANGED: resumes the server-created transaction instead of
+      // newTransaction({ key, email, amount, metadata }), so the price can't be tampered with
+      paystack.resumeTransaction(init.access_code, {
+        onSuccess: (transaction: any) => {
           router.push(
-            `/success?reference=${transaction.reference}&total=${total}`,
+            `/success?reference=${transaction.reference}&total=${init.total}`,
           );
         },
 
         onCancel: () => {
           setLoading(false);
-          console.log("Payment cancelled");
         },
 
-        onError: (error) => {
+        onError: (error: any) => {
           console.error("Paystack error:", error);
-          alert("Payment failed. Check console.");
+          // CHANGED: toast instead of alert("Payment failed. Check console.")
+          toast.error("Payment failed. Please try again.");
           setLoading(false);
         },
       });
@@ -138,42 +118,8 @@ const CheckoutPage = () => {
       setLoading(false);
     }
 
-    // Verify and create order
-    const confirmOrder = async (reference: string) => {
-      setLoading(true);
-
-      const response = await fetch("/api/paystack/webhook", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          reference,
-          delivery_location: deliveryLocation,
-          delivery_address: deliveryAddress,
-          first_name: firstName,
-          last_name: lastName,
-          contact: contact,
-        }),
-      });
-
-      const result = await response.json();
-
-      console.log("Verify result:", result);
-
-      if (!response.ok || !result.success) {
-        toast.error("Payment verification failed");
-        setLoading(false);
-        return;
-      }
-
-      // TODO:
-      // 1. Save order to database
-      // 2. Save order items
-      // 3. Clear cart
-      // 4. Redirect to success page
-
-      toast.success("Payment successful!");
-      setLoading(false);
-    };
+    // REMOVED: the unused confirmOrder function (it was never called and
+    // posted to the webhook route, which would always fail the signature check)
   };
 
   if (loading) return <SpinnerCustom />;
@@ -230,9 +176,12 @@ const CheckoutPage = () => {
         />
 
         <p className="mb-2 uppercase">Total: GHS {total}</p>
+
+        {/* CHANGED: clarifies that delivery is paid in person */}
         <p className="uppercase text-[15px]">
-          ( Delivery ranges from ¢35 - ¢40 for orders in Accra and Tema and ¢50
-          for orders outside Accra )
+          ( Delivery fee is not included. It ranges from ¢35 - ¢40 for orders in
+          Accra and Tema and ¢50 for orders outside Accra, and is paid directly
+          to the delivery person on arrival )
         </p>
 
         <p className="uppercase text-[15px]">

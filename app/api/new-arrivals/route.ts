@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { supabaseClient } from "@/lib/supabaseClient";
 
+// NEW: stops Next.js caching this response, so sold-out status stays current
+export const dynamic = "force-dynamic";
+
 // GET new arrivals
 export const GET = async () => {
   const { data, error } = await supabaseClient

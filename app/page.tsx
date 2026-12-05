@@ -37,7 +37,7 @@ export default function Home() {
             muted
             loop
             playsInline
-            className="h-[600px] w-full object-cover col-start-1 row-start-1"
+            className="h-[650px] w-full object-cover col-start-1 row-start-1"
           />
         </div>
 
@@ -56,6 +56,7 @@ export default function Home() {
                   price={product.price}
                   slug={product.slug}
                   category="newArrivals"
+                  quantity={product.quantity}
                 />
               ))}
             </div>
@@ -66,7 +67,7 @@ export default function Home() {
             />
           </div>
         ) : (
-          <div className="h-32 bg-[#422727] flex justify-center p-8 mb-">
+          <div className="h-10 bg-[#422727] flex justify-center p-8 mb-">
             {/* <p className="uppercase text-2xl font-serif mt-4 text-center">
               Welcome to the home of nova &amp; sol
             </p>{" "} */}

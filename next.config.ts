@@ -21,6 +21,7 @@ module.exports = {
       ),
     ],
   },
+  allowedDevOrigins: ['outnumber-outmost-serotonin.ngrok-free.dev'],
 };
 
 export default nextConfig;

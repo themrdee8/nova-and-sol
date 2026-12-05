@@ -153,12 +153,32 @@ const CartMenu = ({ openCart, isOpen }: CartMenuProps) => {
           </div>
         </div>
 
-        {cartItems.length > 0 && (
-          <div className="grid place-items-center py-4 flex-none">
-            <p className="text-[15px] pb-2">Total&rarr; gh¢ {cartTotal}</p>
-            <Button name="checkout" onclick={() => router.push("/checkout")} />
-          </div>
-        )}
+        {/* NEW: true if any cart item is no longer in stock */}
+        {(() => {
+          const hasSoldOut = cartItems.some(
+            (item) => item.products && item.products.stock < item.quantity,
+          );
+          return (
+            cartItems.length > 0 && (
+              <div className="grid place-items-center py-4 flex-none">
+                <p className="text-[15px] pb-2">Total&rarr; gh¢ {cartTotal}</p>
+                {hasSoldOut && (
+                  <p className="text-[12px] pb-2 text-red-700 text-center px-2">
+                    An item in your cart just sold out. Please remove it to
+                    continue.
+                  </p>
+                )}
+                {/* CHANGED: checkout is blocked while a sold-out item is in the cart */}
+                <Button
+                  name="checkout"
+                  onclick={() =>
+                    hasSoldOut ? undefined : router.push("/checkout")
+                  }
+                />
+              </div>
+            )
+          );
+        })()}
         {/*  */}
         <div className="border-t py-2 text-center text-[13px] flex-none">
           <p>Free delivery in Accra for</p>

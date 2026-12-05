@@ -1,14 +1,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { NextResponse } from "next/server";
 import crypto from "crypto";
-// import { supabaseClient } from "@/lib/supabaseClient";
-import { createClient } from "@supabase/supabase-js";
+import { supabaseAdmin as supabase } from "@/lib/supabaseAdmin";
 import { sendReceiptEmail, sendAdminEmail } from "@/lib/email";
-
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!,
-);
+// REMOVED: import { getDeliveryFee } from "@/lib/delivery";
 
 export const POST = async (request: Request) => {
   const body = await request.text();
@@ -18,7 +13,6 @@ export const POST = async (request: Request) => {
     return NextResponse.json({ error: "No signature" }, { status: 401 });
   }
 
-  // Verify Paystack signature
   const hash = crypto
     .createHmac("sha512", process.env.PAYSTACK_SECRET_KEY!)
     .update(body)
@@ -30,16 +24,13 @@ export const POST = async (request: Request) => {
 
   const event = JSON.parse(body);
 
-  // Only successful charges necessary
   if (event.event !== "charge.success") {
     return NextResponse.json({ received: true });
   }
 
   const data = event.data;
-
   const reference: string = data.reference;
-  const paidAmount = data.amount / 100;
-  const email = data.customer.email;
+  const email: string = data.customer.email;
 
   // Idempotency: Paystack retries webhooks
   const { data: existing } = await supabase
@@ -53,7 +44,7 @@ export const POST = async (request: Request) => {
 
   const fields = data.metadata?.custom_fields || [];
   const get = (name: string) =>
-    fields.find((field: any) => field.variable_name === name)?.value;
+    fields.find((f: any) => f.variable_name === name)?.value;
 
   const userId = get("user_id");
   if (!userId) {
@@ -61,7 +52,6 @@ export const POST = async (request: Request) => {
     return NextResponse.json({ error: "User not found" }, { status: 400 });
   }
 
-  // Get cart items
   const { data: cartItems, error: cartError } = await supabase
     .from("cart_items")
     .select("product_id, quantity, products(name, price)")
@@ -72,22 +62,29 @@ export const POST = async (request: Request) => {
     return NextResponse.json({ error: "Cart Empty" }, { status: 400 });
   }
 
-  const total = cartItems.reduce(
+  // CHANGED: expected total is items only (delivery is paid to the rider)
+  const expectedTotal = cartItems.reduce(
     (sum: number, item: any) => sum + item.quantity * item.products.price,
     0,
   );
 
-  if (Math.abs(total - paidAmount) > 0.01) {
-    console.error("Webhook: amount mismatch", { reference, total, paidAmount });
+  // A short payment is refused instead of only logged (compared in whole pesewas)
+  if (data.amount < Math.round(expectedTotal * 100)) {
+    console.error("Webhook: amount too low, order NOT created", {
+      reference,
+      paid: data.amount / 100,
+      expectedTotal,
+    });
+    // Return 200 so Paystack doesn't keep retrying. Handle manually in the Paystack dashboard.
+    return NextResponse.json({ received: true, flagged: true });
   }
 
-  // create order
   const { data: order, error: orderError } = await supabase
     .from("orders")
     .insert({
       user_id: userId,
       reference,
-      total_amount: total,
+      total_amount: expectedTotal,
       delivery_location: get("delivery_location"),
       delivery_address: get("delivery_address"),
       first_name: get("first_name"),
@@ -97,12 +94,16 @@ export const POST = async (request: Request) => {
     .select()
     .single();
 
+  // Unique-reference violation means a parallel retry already created it
+  if (orderError?.code === "23505") {
+    return NextResponse.json({ received: true, duplicate: true });
+  }
+
   if (orderError || !order) {
     console.error("Webhook: order insert failed", orderError);
     return NextResponse.json({ error: "Order failed" }, { status: 500 });
   }
 
-  // create order items
   const { error: itemsError } = await supabase.from("order_items").insert(
     cartItems.map((item: any) => ({
       order_id: order.id,
@@ -113,12 +114,19 @@ export const POST = async (request: Request) => {
   );
   if (itemsError) console.error("Webhook: order_items failed", itemsError);
 
-  // await supabase.from("order_items").insert(orderItems);
+  // Reduce products.quantity for each purchased item (via the SQL function above)
+  for (const item of cartItems as any[]) {
+    const { error: stockError } = await supabase.rpc("decrement_stock", {
+      p_product_id: item.product_id,
+      p_qty: item.quantity,
+    });
+    if (stockError)
+      console.error("Stock update failed:", item.product_id, stockError);
+  }
 
-  // clear cart
   await supabase.from("cart_items").delete().eq("user_id", userId);
 
-  // send emails
+  // Emails must never make the webhook fail (that would trigger retries)
   try {
     await sendReceiptEmail({ to: email, order, items: cartItems });
   } catch (e) {

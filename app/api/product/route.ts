@@ -3,6 +3,8 @@
 import { NextResponse } from "next/server";
 import { fetchProductBySlug } from "@/lib/productService";
 
+export const dynamic = "force-dynamic"
+
 export const GET = async (request: Request) => {
   try {
     const url = new URL(request.url);
